@@ -1,4 +1,5 @@
 import { expect, test } from 'claude-code/testing'
+import type { On } from 'claude-code'
 
 // prompt.edit is the engine's alone to raise, so the paste itself is checked in a
 // live session; these hold what the band and the send do around it.
@@ -52,7 +53,7 @@ test('the thumbnail keeps its size however many lines the prompt holds', async (
   await short.unmount()
 })
 
-import { dropOriginals, ratioOf } from './register'
+import { dropOriginals, ratioOf, withoutPlaceholder } from './register'
 
 // A PNG header of the given size, as an image block carries it.
 const png = (width: number, height: number) => {
@@ -199,3 +200,53 @@ test('one thumbnail drawn twice at once is counted once', async ($, on) => {
   expect(reads).toEqual([])
 })
 
+
+// The ✕ beside a thumbnail's name: [Image #N] leaves the box with one space beside it,
+// the caret where it was.
+test('a placeholder leaves with one space beside it, the caret where it was', async () => {
+  expect(withoutPlaceholder('see [Image #1] and [Image #2]', 29, 1)).toEqual({ text: 'see and [Image #2]', cursor: 18 })
+  expect(withoutPlaceholder('see [Image #1] and [Image #2]', 29, 2)).toEqual({ text: 'see [Image #1] and', cursor: 18 })
+  expect(withoutPlaceholder('[Image #3]', 10, 3)).toEqual({ text: '', cursor: 0 })
+  // The caret inside the removed span goes to where it was; before it, stays.
+  expect(withoutPlaceholder('a [Image #1] b', 6, 1)).toEqual({ text: 'a b', cursor: 2 })
+  expect(withoutPlaceholder('a [Image #1] b', 1, 1)).toEqual({ text: 'a b', cursor: 1 })
+  // #1 is not #10.
+  expect(withoutPlaceholder('[Image #10]', 0, 1)).toEqual({ text: '[Image #10]', cursor: 0 })
+})
+
+const boxWith = (on: On, text: string) => {
+  const filled: { text: string; cursor?: number }[] = []
+  on('prompt.read', () => ({ value: { text, cursor: text.length } }))
+  on('prompt.fill', ($, e) => {
+    filled.push({ text: e.text, cursor: e.cursor })
+    return { isFilled: true }
+  })
+  return filled
+}
+
+test('the ✕ beside a thumbnail takes the picture out of the prompt', async ($, on) => {
+  const state = stateOf([SHOT], [1])
+  on('session.id', () => ({ value: SESSION }))
+  on('state.get', ($, e) => ({ value: { value: state(e), version: 1 } }))
+  on('fs.read', () => ({ value: { base64: PIXEL } }))
+  const filled = boxWith(on, 'look at [Image #1] here')
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal', viewport: { columns: 105, rows: 46, isFullscreen: false } })
+  await band.press({ key: 'remove-1' })
+  expect(filled).toEqual([{ text: 'look at here', cursor: 12 }])
+  await band.unmount()
+})
+
+// A number whose copy is still being found, or a terminal that draws no picture: the ✕
+// is there all the same, beside the name.
+test('the ✕ is there before the picture is', async ($, on) => {
+  // #2 is in the box, its paste not yet kept in state.
+  const state = (e: { key: string; id?: string }) => (e.key === 'inBox' ? [2] : undefined)
+  on('session.id', () => ({ value: SESSION }))
+  on('state.get', ($, e) => ({ value: { value: state(e), version: 1 } }))
+  const filled = boxWith(on, '[Image #2] look')
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal', viewport: { columns: 105, rows: 46, isFullscreen: false } })
+  expect(await band.find({ type: 'Image' })).toBeUndefined()
+  await band.press({ key: 'remove-2' })
+  expect(filled).toEqual([{ text: 'look', cursor: 4 }])
+  await band.unmount()
+})

@@ -541,6 +541,27 @@ const picturesOf = async ($: EngineInterface, drawn: Shot[]): Promise<(ImageSour
   return out
 }
 
+// [Image #N] taken out of a text, with one space beside it, and where the caret goes.
+export const withoutPlaceholder = (text: string, cursor: number, n: number) => {
+  const token = `[Image #${n}]`
+  let from = text.indexOf(token)
+  if (from === -1) return { text, cursor }
+  let to = from + token.length
+  if (text[to] === ' ') to += 1
+  else if (from > 0 && text[from - 1] === ' ') from -= 1
+  const moved = cursor >= to ? cursor - (to - from) : cursor > from ? from : cursor
+  return { text: text.slice(0, from) + text.slice(to), cursor: moved }
+}
+
+// The band's ✕: [Image #N] leaves the box, so Claude Code no longer sends that picture.
+const remove = async ($: EngineInterface, n: number) => {
+  const box = await $.prompt.read()
+  const left = withoutPlaceholder(box.text, box.cursor, n)
+  if (left.text === box.text) return
+  const { isFilled } = await $.prompt.fill({ text: left.text, mode: 'replace', cursor: left.cursor })
+  if (isFilled) await update($, inBox, ns => ns.filter(m => m !== n))
+}
+
 // Every thumbnail the same height, side by side: `tallest` rows, fewer only where they
 // would not fit across.
 const fit = (list: readonly Shot[], columns: number, tallest: number) => {
@@ -742,6 +763,7 @@ export const register: Register = (on, options) => {
               <Box flexDirection="row" columnGap={1}>
                 <Text key={`name-${n}`} dimColor>Image #{n}{shot?.isEdited ? ` ${WORDS[lang].edited}` : ''}</Text>
                 {shot !== undefined && shot.file !== '' && <Button key={`edit-${n}`} label={WORDS[lang].edit} plain {...hotkey} onPress={() => conversationNow($).then(at => enqueue($, n, at, shot.file)).catch(() => undefined)} />}
+                <Button key={`remove-${n}`} label="✕" plain onPress={() => void remove($, n).catch(() => undefined)} />
               </Box>
             </Box>
           )
